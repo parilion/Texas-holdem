@@ -95,7 +95,7 @@ test('getPublicState 隐藏他人手牌', () => {
 
 // ——— 翻牌圈推进专项测试 ———
 
-test('2人局：SB跟注后直接进入翻牌圈（无需BB点过牌）', () => {
+test('2人局：SB跟注后，BB仍有行动机会（可check后进入翻牌）', () => {
   const room = makeRoom(2)
   startGame(room)
   // dealer=player0(BB), player1=SB 先行动
@@ -103,11 +103,15 @@ test('2人局：SB跟注后直接进入翻牌圈（无需BB点过牌）', () => 
 
   const sb = room.players[room.currentPlayerIndex]
   room.handleAction(sb.id, 'call')            // SB 跟注
-  expect(room.phase).toBe('FLOP')             // 无人加注，直接进翻牌圈
+  expect(room.phase).toBe('PREFLOP')          // 需等待 BB 行动
+  const bb = room.players[room.currentPlayerIndex]
+  expect(bb.bet).toBe(4)
+  room.handleAction(bb.id, 'check')
+  expect(room.phase).toBe('FLOP')
   expect(room.communityCards.length).toBe(3)
 })
 
-test('3人局：UTG/SB各跟注后直接进入翻牌圈', () => {
+test('3人局：UTG/SB 各 limp 后，轮到 BB 决定是否开池', () => {
   const room = makeRoom(3)
   startGame(room)
   // dealer=player0, SB=player1, BB=player2, UTG=player0 先行动
@@ -118,9 +122,33 @@ test('3人局：UTG/SB各跟注后直接进入翻牌圈', () => {
   expect(room.phase).toBe('PREFLOP')
 
   const sb = room.players[room.currentPlayerIndex]
-  room.handleAction(sb.id, 'call')            // SB 跟注后直接翻牌
+  room.handleAction(sb.id, 'call')
+  expect(room.phase).toBe('PREFLOP')
+  const bb = room.players[room.currentPlayerIndex]
+  expect(bb.bet).toBe(4)
+  room.handleAction(bb.id, 'check')
   expect(room.phase).toBe('FLOP')
   expect(room.communityCards.length).toBe(3)
+})
+
+test('3人局：UTG/SB limp 后，BB 可以 raise 开池', () => {
+  const room = makeRoom(3)
+  startGame(room)
+
+  const utg = room.players[room.currentPlayerIndex]
+  room.handleAction(utg.id, 'call')
+  const sb = room.players[room.currentPlayerIndex]
+  room.handleAction(sb.id, 'call')
+
+  const bb = room.players[room.currentPlayerIndex]
+  room.handleAction(bb.id, 'raise', 8)
+  expect(room.phase).toBe('PREFLOP')
+  expect(room.currentBet).toBe(8)
+
+  const next = room.players[room.currentPlayerIndex]
+  room.handleAction(next.id, 'call')
+  room.handleAction(room.players[room.currentPlayerIndex].id, 'call')
+  expect(room.phase).toBe('FLOP')
 })
 
 test('翻牌圈全员过牌 → 进入转牌圈', () => {

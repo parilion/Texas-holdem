@@ -20,6 +20,7 @@ export default class GameRoom {
     this.minRaiseIncrement = BIG_BLIND
     this.currentPlayerIndex = 0
     this.dealer = 0
+    this.bigBlindIndex = -1
     this.deck = null
     this.turnTimer = null
     this.lastAggressor = -1 // 最后一个加注的玩家索引
@@ -163,6 +164,7 @@ export default class GameRoom {
     // 收盲注
     const sbIndex = nextActive(this.dealer)
     const bbIndex = nextActive(sbIndex)
+    this.bigBlindIndex = bbIndex
     this._postBlind(sbIndex, SMALL_BLIND)
     this._postBlind(bbIndex, BIG_BLIND)
 
@@ -179,7 +181,6 @@ export default class GameRoom {
     const actual = Math.min(amount, player.chips)
     player.chips -= actual
     player.bet = actual
-    player.hasActed = true // 盲注视为已行动，无人加注时无需再次行动
     this.pot += actual
     if (this.pots.length > 0) this.pots[0].amount += actual
     if (player.chips === 0) player.status = 'allin'
@@ -307,6 +308,11 @@ export default class GameRoom {
   }
 
   _bettingRoundComplete() {
+    if (this.phase === 'PREFLOP' && this.currentBet === BIG_BLIND) {
+      const bbPlayer = this.players[this.bigBlindIndex]
+      if (bbPlayer && bbPlayer.status === 'active' && !bbPlayer.hasActed) return false
+    }
+
     // 只检查仍可行动的玩家（allin 玩家已无法行动，不参与此判断）
     const activePlayers = this.players.filter(p => p.status === 'active')
     return activePlayers.every(p => p.hasActed) &&
@@ -342,6 +348,7 @@ export default class GameRoom {
     this.currentBet = 0
     this.minRaiseIncrement = BIG_BLIND
     this.lastAggressor = -1
+    this.bigBlindIndex = -1
 
     const phaseOrder = ['PREFLOP', 'FLOP', 'TURN', 'RIVER', 'SHOWDOWN']
     const idx = phaseOrder.indexOf(this.phase)
@@ -539,6 +546,7 @@ export default class GameRoom {
     this.currentBet = 0
     this.minRaiseIncrement = BIG_BLIND
     this.lastAggressor = -1
+    this.bigBlindIndex = -1
     this.deck = null
     this.currentPlayerIndex = 0
     this.players.forEach(p => {
