@@ -17,11 +17,8 @@ export default function App() {
 
   if (isRestoring) {
     return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100vh', fontSize: '1.2rem', color: '#888',
-      }}>
-        正在恢复会话...
+      <div className="app-bg">
+        <div className="table-loading">正在恢复会话…</div>
       </div>
     )
   }

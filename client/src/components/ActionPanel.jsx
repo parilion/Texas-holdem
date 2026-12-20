@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react'
 
+const BIG_BLIND = 4
+const PCTS = [33, 50, 66, 100]
+
 export default function ActionPanel({ gameState, myId, onAction }) {
-  const BIG_BLIND = 4
   const me = gameState?.players?.find(p => p.id === myId)
-  const isMyTurn = gameState?.players?.[gameState.currentPlayerIndex]?.id === myId
+  const currentPlayer = gameState?.players?.[gameState.currentPlayerIndex]
+  const isMyTurn = currentPlayer?.id === myId
   const canCheck = isMyTurn && (gameState.currentBet === 0 || me?.bet === gameState.currentBet)
   const callAmount = gameState ? Math.min(gameState.currentBet - (me?.bet || 0), me?.chips || 0) : 0
 
@@ -12,7 +15,6 @@ export default function ActionPanel({ gameState, myId, onAction }) {
     BIG_BLIND
   )
 
-  // 玩家实际总额（chips + 本轮已下注）
   const myTotal = me ? me.bet + me.chips : 0
   const [raiseAmount, setRaiseAmount] = useState(myTotal)
   const [selectedPct, setSelectedPct] = useState(100)
@@ -22,71 +24,66 @@ export default function ActionPanel({ gameState, myId, onAction }) {
     setSelectedPct(100)
   }, [gameState?.currentBet, gameState?.minRaiseTotal, myTotal, minRaiseTotal])
 
-  // 能否加注：只要玩家总筹码超过当前注即可（允许 all-in 式再加注）
   const canRaise = me && myTotal > (gameState?.currentBet || 0)
-  // 实际最小值：若总筹码不足最小加注额，则 all-in 为唯一选项
   const effectiveMin = Math.min(minRaiseTotal, myTotal)
-
-  // 底池筹码
   const pot = gameState?.pot || 0
 
-  // 百分比按钮点击（基于底池）
   const handlePctClick = (pct) => {
     setSelectedPct(pct)
     const amount = Math.floor(pot * pct / 100)
-    // 确保在 [effectiveMin, myTotal] 范围内
     setRaiseAmount(Math.min(Math.max(amount, effectiveMin), myTotal))
   }
 
-  // 拖动条变化
   const handleSliderChange = (e) => {
     setSelectedPct(null)
     setRaiseAmount(Number(e.target.value))
   }
 
   if (!isMyTurn || !me || me.status !== 'active') {
-    return <div className="action-panel">等待其他玩家操作...</div>
+    return (
+      <div className="action-bar is-waiting">
+        <div className="action-waiting">
+          {currentPlayer ? (
+            <>等待 <strong>{currentPlayer.name}</strong> 行动…</>
+          ) : (
+            <>等待开局…</>
+          )}
+        </div>
+      </div>
+    )
   }
 
   return (
-    <div className="action-panel">
-      <div className="action-row">
-        <button onClick={() => onAction('fold')} className="btn-fold">弃牌</button>
-        {canCheck
-          ? <button onClick={() => onAction('check')} className="btn-check">过牌</button>
-          : <button onClick={() => onAction('call')} className="btn-call">跟注 {callAmount}</button>
-        }
+    <div className="action-bar is-active">
+      <div className="action-main">
+        <button className="act-btn act-fold" onClick={() => onAction('fold')}>弃牌</button>
+        {canCheck ? (
+          <button className="act-btn act-check" onClick={() => onAction('check')}>过牌</button>
+        ) : (
+          <button className="act-btn act-call" onClick={() => onAction('call')}>
+            跟注 <span className="mono">{callAmount.toLocaleString('zh-CN')}</span>
+          </button>
+        )}
+        {canRaise && (
+          <button className="act-btn act-raise" onClick={() => onAction('raise', raiseAmount)}>
+            加注 <span className="mono">{raiseAmount.toLocaleString('zh-CN')}</span>
+          </button>
+        )}
       </div>
 
       {canRaise && (
-        <>
+        <div className="raise-row">
           <div className="pct-buttons">
-            <button
-              className={`pct-btn ${selectedPct === 33 ? 'active' : ''}`}
-              onClick={() => handlePctClick(33)}
-            >
-              33%
-            </button>
-            <button
-              className={`pct-btn ${selectedPct === 50 ? 'active' : ''}`}
-              onClick={() => handlePctClick(50)}
-            >
-              50%
-            </button>
-            <button
-              className={`pct-btn ${selectedPct === 66 ? 'active' : ''}`}
-              onClick={() => handlePctClick(66)}
-            >
-              66%
-            </button>
-            <button
-              className={`pct-btn ${selectedPct === 100 ? 'active' : ''}`}
-              onClick={() => handlePctClick(100)}
-            >
-              100%
-            </button>
+            {PCTS.map(pct => (
+              <button
+                key={pct}
+                className={`pct-btn ${selectedPct === pct ? 'active' : ''}`}
+                onClick={() => handlePctClick(pct)}
+              >
+                {pct}%
+              </button>
+            ))}
           </div>
-
           <input
             type="range"
             className="raise-slider"
@@ -94,22 +91,14 @@ export default function ActionPanel({ gameState, myId, onAction }) {
             max={myTotal}
             value={raiseAmount}
             onChange={handleSliderChange}
+            aria-label="加注金额"
           />
-          <div className="slider-labels">
-            <span>{effectiveMin}</span>
-            <span>底池: {pot}</span>
-            <span>{myTotal}</span>
+          <div className="slider-labels mono">
+            <span>{effectiveMin.toLocaleString('zh-CN')}</span>
+            <span>底池 {pot.toLocaleString('zh-CN')}</span>
+            <span>{myTotal.toLocaleString('zh-CN')}</span>
           </div>
-
-          <div className="action-row">
-            <button
-              onClick={() => onAction('raise', raiseAmount)}
-              className="btn-raise"
-            >
-              加注 {raiseAmount}
-            </button>
-          </div>
-        </>
+        </div>
       )}
     </div>
   )

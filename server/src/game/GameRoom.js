@@ -397,6 +397,17 @@ export default class GameRoom {
     )
     const potLayers = this._buildPotLayers(contributionById, activePlayers)
 
+    // 全员弃牌或断线时无人可摊牌，判给本轮投入最多的玩家，避免后续访问空列表崩溃
+    if (activePlayers.length === 0) {
+      const fallback = this.players
+        .filter(p => p.status !== 'out')
+        .sort((a, b) => (contributionById.get(b.id) || 0) - (contributionById.get(a.id) || 0))[0]
+      if (fallback) {
+        fallback.status = 'active'
+        activePlayers.push(fallback)
+      }
+    }
+
     let winners = []
     let showdownPlayers = []
     let winningCommunityCards = []
@@ -438,7 +449,7 @@ export default class GameRoom {
 
       // 胜者最佳牌型中属于公共牌的部分
       const winnerEval = evaluated.find(e => winnerIds.has(e.player.id))
-      winningCommunityCards = winnerEval.hand.bestCombo.filter(card =>
+      winningCommunityCards = (winnerEval?.hand?.bestCombo || []).filter(card =>
         allCards.some(cc => cc.rank === card.rank && cc.suit === card.suit)
       )
     }

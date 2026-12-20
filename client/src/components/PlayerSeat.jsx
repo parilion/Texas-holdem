@@ -3,7 +3,22 @@ import Card from './Card'
 
 const TURN_SECONDS = 30
 
-export default function PlayerSeat({ player, isCurrentPlayer, isMe, position }) {
+const STATUS_LABEL = {
+  folded: '弃牌',
+  allin: 'ALL IN',
+  out: '出局',
+  waiting: '未准备',
+  ready: '已准备',
+  disconnected: '离线',
+}
+
+function initialsOf(name = '') {
+  const trimmed = name.trim()
+  if (!trimmed) return '?'
+  return [...trimmed][0].toUpperCase()
+}
+
+export default function PlayerSeat({ player, isCurrentPlayer, isMe, style }) {
   const [timeLeft, setTimeLeft] = useState(TURN_SECONDS)
 
   useEffect(() => {
@@ -17,56 +32,68 @@ export default function PlayerSeat({ player, isCurrentPlayer, isMe, position }) 
     }, 1000)
     return () => clearInterval(interval)
   }, [isCurrentPlayer])
-  if (!player) return <div className={`seat empty seat-${position}`} />
 
-  const statusLabel = {
-    active: '',
-    folded: '弃牌',
-    allin: 'ALL IN',
-    out: '出局',
-    waiting: '未准备',
-    ready: '已准备',
-  }[player.status] || ''
+  if (!player) {
+    return <div className="seat seat-empty" style={style} aria-hidden="true" />
+  }
+
+  const statusLabel = STATUS_LABEL[player.status] || ''
+  const ringDeg = Math.max(0, (timeLeft / TURN_SECONDS) * 360)
 
   return (
-    <div className={`seat seat-${position} ${isCurrentPlayer ? 'current-turn' : ''} ${player.status}`}>
-      <div className="player-name">
-        {player.isDealer && <span className="dealer-btn">D</span>}
-        {player.name}
-        {isMe && ' (我)'}
-      </div>
-      <div className="player-chips">💰 {player.chips}</div>
-      {player.bet > 0 && <div className="player-bet">注: {player.bet}</div>}
-      {isCurrentPlayer && (
-        <div className="thinking-indicator">
-          <span>{isMe ? '你的回合' : '思考中'} {timeLeft}s</span>
-          <div className="turn-timer-bar">
-            <div
-              className="turn-timer-fill"
-              style={{
-                width: `${(timeLeft / TURN_SECONDS) * 100}%`,
-                backgroundColor: timeLeft > 10 ? '#4caf50' : timeLeft > 5 ? '#f4c430' : '#e53935',
-              }}
-            />
+    <div
+      className={`seat ${isMe ? 'seat-me' : ''} ${isCurrentPlayer ? 'seat-turn' : ''} seat-status-${player.status}`}
+      style={style}
+    >
+      <div className="seat-body">
+        <div
+          className={`avatar-ring ${isCurrentPlayer ? 'is-live' : ''}`}
+          style={isCurrentPlayer ? { '--ring': `${ringDeg}deg` } : undefined}
+        >
+          <div className="avatar">
+            {initialsOf(player.name)}
           </div>
+          {player.isDealer && <span className="dealer-chip" aria-label="庄家">D</span>}
         </div>
-      )}
-      {statusLabel && !player.isDealer && <div className={`player-status ${player.status === 'ready' ? 'status-ready' : ''}`}>{statusLabel}</div>}
-      <div className="player-cards">
-        {player.holeCards
-          ? player.holeCards.map((c, i) => (
-              <div key={i} className={i === 0 ? 'card-1' : 'card-2'}>
-                <Card card={c} />
-              </div>
-            ))
-          : player.cardCount > 0
-          ? Array(player.cardCount).fill(null).map((_, i) => (
-              <div key={i} className={i === 0 ? 'card-1' : 'card-2'}>
-                <Card faceDown />
-              </div>
-            ))
-          : null
-        }
+
+        <div className="seat-info">
+          <span className="seat-name">
+            {player.name}
+            {isMe && <span className="me-tag">你</span>}
+            {isCurrentPlayer && <span className="seat-timer mono">{timeLeft}s</span>}
+          </span>
+          <span className="seat-chips mono">
+            <span className="chip-dot" aria-hidden="true" />
+            {Number(player.chips || 0).toLocaleString('zh-CN')}
+          </span>
+        </div>
+
+        <div className="seat-cards">
+          {player.holeCards
+            ? player.holeCards.map((c, i) => (
+                <div key={i} className="seat-card" style={{ '--i': i }}>
+                  <Card card={c} small />
+                </div>
+              ))
+            : player.cardCount > 0
+              ? Array(player.cardCount).fill(null).map((_, i) => (
+                  <div key={i} className="seat-card" style={{ '--i': i }}>
+                    <Card faceDown small />
+                  </div>
+                ))
+              : null}
+        </div>
+
+        {player.bet > 0 && (
+          <div className="seat-bet mono">
+            <span className="chip-dot gold" aria-hidden="true" />
+            {Number(player.bet).toLocaleString('zh-CN')}
+          </div>
+        )}
+
+        {statusLabel && (
+          <div className={`seat-status ${player.status}`}>{statusLabel}</div>
+        )}
       </div>
     </div>
   )
