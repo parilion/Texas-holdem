@@ -33,10 +33,6 @@ export default function PlayerSeat({ player, isCurrentPlayer, isMe, style }) {
     return () => clearInterval(interval)
   }, [isCurrentPlayer])
 
-  if (!player) {
-    return <div className="seat seat-empty" style={style} aria-hidden="true" />
-  }
-
   const statusLabel = STATUS_LABEL[player.status] || ''
   const ringDeg = Math.max(0, (timeLeft / TURN_SECONDS) * 360)
 

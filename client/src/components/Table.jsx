@@ -44,7 +44,9 @@ export default function Table({
     const total = players.length
     if (!total) return []
     return players.map((player, index) => {
-      const rel = ((index - Math.max(myIndex, 0)) % total + total) % total
+      const rel = myIndex >= 0
+        ? ((index - myIndex) % total + total) % total
+        : index
       return { player, rel, style: seatStyle(rel, total) }
     })
   }, [players, myIndex])
@@ -147,6 +149,7 @@ export default function Table({
       </header>
 
       {error && <div className="toast">{error}</div>}
+      {myIndex < 0 && <div className="toast">你不在本局</div>}
 
       <main className="table-stage">
         <div className="felt">
@@ -180,7 +183,7 @@ export default function Table({
               key={player.id}
               player={player}
               style={style}
-              isMe={player.id === myId}
+              isMe={myIndex >= 0 && player.id === myId}
               isCurrentPlayer={inHand && currentPlayer?.id === player.id}
             />
           ))}
@@ -234,14 +237,14 @@ export default function Table({
           {drawerTab === 'chat' && (
             <ChatBox messages={chatMessages} onSendMessage={onSendChat} myId={myId} />
           )}
-          {drawerTab === 'leaderboard' && <LeaderboardPanel />}
+          {drawerTab === 'leaderboard' && <LeaderboardPanel entries={gameState.leaderboard || []} />}
           {drawerTab === 'info' && (
             <div className="info-panel">
               <div className="info-row"><span>房间号</span><strong className="mono">{roomId}</strong></div>
               <div className="info-row"><span>阶段</span><strong>{PHASE_LABEL[phase] || phase}</strong></div>
               <div className="info-row"><span>人数</span><strong>{players.length} / 9</strong></div>
-              <div className="info-row"><span>我的筹码</span><strong className="mono">{Number(myPlayer?.chips || 0).toLocaleString('zh-CN')}</strong></div>
-              <div className="info-row"><span>我的状态</span><strong>{myPlayer?.status || '—'}</strong></div>
+              <div className="info-row"><span>我的筹码</span><strong className="mono">{myIndex >= 0 ? Number(myPlayer?.chips || 0).toLocaleString('zh-CN') : '—'}</strong></div>
+              <div className="info-row"><span>我的状态</span><strong>{myIndex >= 0 ? (myPlayer?.status || '—') : '不在本局'}</strong></div>
               <button className="btn btn-ghost btn-block info-leave" onClick={onLeaveRoom}>退出房间</button>
             </div>
           )}

@@ -119,12 +119,6 @@ button:disabled {
   border-color: var(--line-strong);
 }
 
-.btn-gold {
-  color: #1b1405;
-  background: linear-gradient(135deg, #ffe3a3, var(--gold) 45%, var(--gold-deep));
-  box-shadow: 0 10px 26px rgba(246, 201, 109, 0.25);
-}
-
 .btn-block {
   width: 100%;
 }
@@ -164,7 +158,7 @@ button:disabled {
   color: #ffd9e1;
   font-size: 14px;
   backdrop-filter: blur(10px);
-  z-index: 60;
+  z-index: 90;
   animation: toast-in 0.25s ease;
 }
 

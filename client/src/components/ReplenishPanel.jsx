@@ -16,7 +16,7 @@ export default function ReplenishPanel({ onReplenish, onLeaveRoom, countdown }) 
 
   return (
     <div className="modal-overlay">
-      <div className="modal-card replenish-card" role="dialog" aria-modal="true">
+      <div className="modal-card" role="dialog" aria-modal="true">
         <div className="replenish-title">筹码不足</div>
         <p className="replenish-desc">
           补充筹码继续，或退出房间

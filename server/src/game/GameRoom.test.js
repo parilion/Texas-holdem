@@ -770,3 +770,78 @@ test.skip('repro P1: folded overcall above all active levels causes chip conserv
   const totalChips = room.players.reduce((sum, p) => sum + p.chips, 0)
   expect(totalChips).toBe(1500)
 })
+
+// ——— 全员弃牌/断线结算专项测试 ———
+
+test('_advance 全员断线时立即结算，不再继续发牌', () => {
+  const room = new GameRoom('R4')
+  room.addPlayer('p0', 'A')
+  room.addPlayer('p1', 'B')
+  room.addPlayer('p2', 'C')
+
+  room.players.forEach(p => {
+    p.chipsBefore = 1000
+    p.holeCards = []
+    p.status = 'disconnected'
+    p.bet = 0
+  })
+  // 本轮贡献：A=20, B=40, C=20，底池 80
+  room.players[0].chips = 980
+  room.players[1].chips = 960
+  room.players[2].chips = 980
+  room.players[1].bet = 40
+  room.phase = 'PREFLOP'
+  room.communityCards = []
+  room.pot = 80
+  room.currentBet = 40
+  room.currentPlayerIndex = 0
+
+  expect(() => room._advance()).not.toThrow()
+
+  expect(room.phase).toBe('SHOWDOWN')
+  expect(room.communityCards.length).toBe(0)
+  expect(room.players.map(p => p.status)).toEqual(['folded', 'folded', 'folded'])
+  expect(room.pot).toBe(0)
+  // 底池判给本轮投入最多的 B（40）
+  expect(room.players[1].chips).toBe(1040)
+  const total = room.players.reduce((sum, p) => sum + p.chips, 0)
+  expect(total).toBe(3000)
+})
+
+test('_endRound 全员弃牌时判给投入最多者且不复活玩家状态', () => {
+  const room = new GameRoom('R5')
+  room.addPlayer('p0', 'A')
+  room.addPlayer('p1', 'B')
+  room.addPlayer('p2', 'C')
+
+  room.players.forEach(p => {
+    p.chipsBefore = 1000
+    p.holeCards = []
+    p.status = 'folded'
+    p.bet = 0
+  })
+  room.players[0].chips = 980
+  room.players[1].chips = 960
+  room.players[2].chips = 980
+  room.phase = 'RIVER'
+  room.pot = 80
+
+  expect(() => room._endRound()).not.toThrow()
+
+  expect(room.players.map(p => p.status)).toEqual(['folded', 'folded', 'folded'])
+  expect(room.players[1].chips).toBe(1040)
+  expect(room.pot).toBe(0)
+  const total = room.players.reduce((sum, p) => sum + p.chips, 0)
+  expect(total).toBe(3000)
+})
+
+test('_endRound 玩家列表为空时清池而不崩溃', () => {
+  const room = new GameRoom('R6')
+  room.pot = 50
+  room.pots = [{ amount: 50, eligiblePlayers: new Set() }]
+
+  expect(() => room._endRound()).not.toThrow()
+
+  expect(room.pot).toBe(0)
+  expect(room.pots).toEqual([])
+})
