@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import PlayerSeat from './PlayerSeat'
 import ActionPanel from './ActionPanel'
 import Card from './Card'
@@ -8,51 +8,57 @@ import LeaderboardPanel from './LeaderboardPanel'
 import { getSocket } from '../hooks/useSocket'
 import './Table.css'
 
-// 位置索引: 0=bottom(我), 1=bottom-right, 2=right, 3=top-right, 4=top, 5=top-left, 6=left, 7=bottom-left
-const POSITIONS = ['bottom', 'bottom-right', 'right', 'top-right', 'top', 'top-left', 'left', 'bottom-left']
+const PHASE_LABEL = {
+  WAITING: '等待开局',
+  PREFLOP: '翻牌前',
+  FLOP: '翻牌',
+  TURN: '转牌',
+  RIVER: '河牌',
+  SHOWDOWN: '摊牌',
+}
 
-export default function Table({ gameState, myId, roomId, onAction, onStartGame, onReady, onUnready, onLeaveRoom, doReplenish, outCountdown, onSendChat, error }) {
+function seatStyle(rel, total) {
+  const angle = Math.PI / 2 + (rel * 2 * Math.PI) / total
+  const x = 50 + 38 * Math.cos(angle)
+  const y = 50 + 34 * Math.sin(angle)
+  return { left: `${x}%`, top: `${y}%` }
+}
+
+export default function Table({
+  gameState, myId, roomId, onAction, onStartGame, onReady, onUnready, onLeaveRoom,
+  doReplenish, outCountdown, onSendChat, error,
+}) {
   const [settlement, setSettlement] = useState(null)
   const [lastSettlement, setLastSettlement] = useState(null)
   const [showHistory, setShowHistory] = useState(false)
   const [chatMessages, setChatMessages] = useState([])
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState('chat')
   const prevPhaseRef = useRef(null)
   const socket = getSocket()
 
-  if (!gameState) return <div className="table-loading">加载中...</div>
-
-  const { players, phase, pot, communityCards, currentBet } = gameState
+  const players = gameState?.players || []
   const myIndex = players.findIndex(p => p.id === myId)
-  const myPlayer = players[myIndex]
-  const isHost = myPlayer?.isDealer === true
 
-  // "我"固定在底部中间位置(pos 0)，其他玩家顺时针围绕牌桌
-  const orderedPlayers = Array(8).fill(null)
-  // 先把自己放到位置0（底部中间）
-  orderedPlayers[0] = { ...players[myIndex], originalIndex: myIndex }
+  const seats = useMemo(() => {
+    const total = players.length
+    if (!total) return []
+    return players.map((player, index) => {
+      const rel = myIndex >= 0
+        ? ((index - myIndex) % total + total) % total
+        : index
+      return { player, rel, style: seatStyle(rel, total) }
+    })
+  }, [players, myIndex])
 
-  // 其他玩家顺时针排列（从右边开始），从 myIndex+1 起遍历，保证行动顺序与视觉顺序一致
-  const otherPositions = [1, 2, 3, 4, 5, 6, 7] // 顺时针位置序列（跳过0）
-  const n = players.length
-  for (let offset = 1, posIndex = 0; offset < n; offset++, posIndex++) {
-    const i = (myIndex + offset) % n
-    orderedPlayers[otherPositions[posIndex]] = { ...players[i], originalIndex: i }
-  }
-
-  const isMyTurn = players[gameState.currentPlayerIndex]?.id === myId
-  const isReady = myPlayer?.status === 'ready'
-  const allOthersReady = players.filter(p => p.id !== myId && p.status !== 'out').every(p => p.status === 'ready')
-
-  // 监听结算数据
   useEffect(() => {
+    if (!gameState) return
+    const { phase } = gameState
     if (phase === 'SHOWDOWN' && gameState.winner && prevPhaseRef.current !== 'SHOWDOWN') {
-      // 判断是"对手弃牌获胜"还是"多人比牌获胜"
-      // showdownPlayers 来自 gameState，由后端计算好传来
       const activePlayers = (gameState.players || []).filter(
         p => p.holeCards && p.holeCards.length > 0 && p.status !== 'folded' && p.status !== 'out'
       )
       const isByFold = activePlayers.length <= 1
-
       const settlementData = {
         winner: gameState.winner,
         winnerName: gameState.winnerName,
@@ -66,207 +72,265 @@ export default function Table({ gameState, myId, roomId, onAction, onStartGame, 
       setLastSettlement(settlementData)
     }
     prevPhaseRef.current = phase
-  }, [phase, gameState])
+  }, [gameState])
 
-  // 点击外部关闭历史下拉
   useEffect(() => {
     if (!showHistory) return
     const handler = (e) => {
-      if (!e.target.closest('.history-container')) {
-        setShowHistory(false)
-      }
+      if (!e.target.closest('.history-wrap')) setShowHistory(false)
     }
     document.addEventListener('click', handler)
     return () => document.removeEventListener('click', handler)
   }, [showHistory])
 
-  // 监听聊天消息
   useEffect(() => {
     const handleChatReceive = (message) => {
-      setChatMessages(prev => {
-        if (prev.some(m => m.id === message.id)) return prev
-        return [...prev, message]
-      })
+      setChatMessages(prev => (prev.some(m => m.id === message.id) ? prev : [...prev, message]))
     }
     socket.on('chat:receive', handleChatReceive)
     return () => socket.off('chat:receive', handleChatReceive)
   }, [socket])
 
-  // 从 session:restored / room:joined 的初始 gameState 恢复上局结算记录
   useEffect(() => {
-    if (gameState?.lastSettlement && !lastSettlement) {
-      setLastSettlement(gameState.lastSettlement)
-    }
+    if (gameState?.lastSettlement && !lastSettlement) setLastSettlement(gameState.lastSettlement)
   }, [gameState, lastSettlement])
 
-  // 用 gameState.messages 初始化聊天消息
   useEffect(() => {
-    if (gameState?.messages && gameState.messages.length > 0) {
-      setChatMessages(gameState.messages)
-    }
+    if (gameState?.messages && gameState.messages.length > 0) setChatMessages(gameState.messages)
   }, [gameState])
 
+  if (!gameState) {
+    return (
+      <div className="table-screen">
+        <div className="app-bg" />
+        <div className="table-loading">正在进入牌桌…</div>
+      </div>
+    )
+  }
+
+  const { phase, pot, communityCards, currentBet, currentPlayerIndex } = gameState
+  const myPlayer = players[myIndex]
+  const currentPlayer = players[currentPlayerIndex]
+  const isHost = myPlayer?.isDealer === true
+  const isReady = myPlayer?.status === 'ready'
+  const allOthersReady = players.filter(p => p.id !== myId && p.status !== 'out').every(p => p.status === 'ready')
+  const inHand = phase !== 'WAITING' && phase !== 'SHOWDOWN'
+
   return (
-    <div className="table-wrapper">
-      <div className="history-container">
-        <button
-          className="history-btn"
-          onClick={(e) => {
-            e.stopPropagation()
-            setShowHistory(!showHistory)
-          }}
-          disabled={!lastSettlement}
-        >
-          历史
-        </button>
+    <div className={`table-screen ${inHand ? 'in-hand' : 'in-waiting'}`}>
+      <div className="app-bg" />
 
-        {showHistory && lastSettlement && (
-          <div className="history-dropdown">
-            <SettlementContent settlement={lastSettlement} />
-          </div>
-        )}
-      </div>
-
-      <div className="room-info">
-        <span>房间号: <strong>{roomId}</strong></span>
-        <button className="leave-btn" onClick={onLeaveRoom}>退出房间</button>
-      </div>
-      {error && <div className="error-toast">{error}</div>}
-
-      <div className="table">
-        {orderedPlayers.map((player, pos) => (
-          <PlayerSeat
-            key={pos}
-            player={player}
-            isCurrentPlayer={player && phase !== 'WAITING' && phase !== 'SHOWDOWN' && players[gameState.currentPlayerIndex]?.id === player.id}
-            isMe={player?.id === myId}
-            position={POSITIONS[pos]}
-          />
-        ))}
-
-        <div className="table-center">
-          <div className="community-cards">
-            {Array(5).fill(null).map((_, i) => (
-              <Card key={i} card={communityCards[i] || null} faceDown={!communityCards[i]} />
-            ))}
-          </div>
-          <div className="pot">底池: 💰{pot}</div>
-          <div className="phase">{phase}</div>
-          {currentBet > 0 && <div className="current-bet">当前注: {currentBet}</div>}
+      <header className="table-topbar">
+        <div className="room-pill">
+          <span className="room-label">房间</span>
+          <strong className="mono">{roomId}</strong>
         </div>
-      </div>
 
-      {phase === 'WAITING' && players.length < 2 && (
-        <div className="waiting-alone">等待其他玩家加入...</div>
+        <div className="topbar-actions">
+          <button className="icon-btn" onClick={() => setDrawerOpen(v => !v)} aria-expanded={drawerOpen}>
+            面板
+          </button>
+          <div className="history-wrap">
+            <button
+              className="icon-btn"
+              onClick={(e) => { e.stopPropagation(); setShowHistory(v => !v) }}
+              disabled={!lastSettlement}
+            >
+              历史
+            </button>
+            {showHistory && lastSettlement && (
+              <div className="history-pop">
+                <SettlementContent settlement={lastSettlement} compact />
+              </div>
+            )}
+          </div>
+          <button className="icon-btn danger" onClick={onLeaveRoom}>退出</button>
+        </div>
+      </header>
+
+      {error && <div className="toast">{error}</div>}
+      {myIndex < 0 && <div className="toast">你不在本局</div>}
+
+      <main className="table-stage">
+        <div className="felt">
+          <div className="felt-ring" aria-hidden="true" />
+
+          <div className="table-center">
+            <div className="phase-badge">{PHASE_LABEL[phase] || phase}</div>
+
+            <div className="community-cards">
+              {Array(5).fill(null).map((_, i) => (
+                <div key={i} className={`community-slot ${communityCards[i] ? 'filled' : ''}`}>
+                  {communityCards[i]
+                    ? <Card card={communityCards[i]} />
+                    : <span className="slot-dot" aria-hidden="true" />}
+                </div>
+              ))}
+            </div>
+
+            <div className="pot-pill">
+              <span className="chip-dot gold" aria-hidden="true" />
+              <span className="pot-label">底池</span>
+              <strong className="mono">{Number(pot || 0).toLocaleString('zh-CN')}</strong>
+              {currentBet > 0 && (
+                <span className="pot-bet mono">当前注 {Number(currentBet).toLocaleString('zh-CN')}</span>
+              )}
+            </div>
+          </div>
+
+          {seats.map(({ player, style }) => (
+            <PlayerSeat
+              key={player.id}
+              player={player}
+              style={style}
+              isMe={myIndex >= 0 && player.id === myId}
+              isCurrentPlayer={inHand && currentPlayer?.id === player.id}
+            />
+          ))}
+        </div>
+
+        {phase === 'WAITING' && players.length < 2 && (
+          <div className="waiting-hint">等待其他玩家加入…</div>
+        )}
+      </main>
+
+      {phase === 'WAITING' && players.length >= 2 && !settlement && (
+        <div className="start-bar">
+          {isHost ? (
+            <button className="btn btn-primary" onClick={onStartGame} disabled={!allOthersReady}>
+              开始游戏
+            </button>
+          ) : isReady ? (
+            <button className="btn btn-ghost" onClick={onUnready}>取消准备</button>
+          ) : (
+            <button className="btn btn-primary" onClick={onReady}>准备</button>
+          )}
+          {isHost && !allOthersReady && <span className="start-hint">等待其他玩家准备</span>}
+        </div>
       )}
 
-      {phase === 'WAITING' && isHost && players.length >= 2 && !settlement && (
-        <button className={`start-btn ${!allOthersReady ? 'start-btn-disabled' : ''}`} onClick={onStartGame} disabled={!allOthersReady}>开始游戏</button>
-      )}
+      {inHand && <ActionPanel gameState={gameState} myId={myId} onAction={onAction} />}
 
-      {phase === 'WAITING' && !isHost && !isReady && players.length >= 2 && (
-        <button className="ready-btn" onClick={onReady}>准备</button>
-      )}
+      {drawerOpen && <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} />}
 
-      {phase === 'WAITING' && !isHost && isReady && players.length >= 2 && (
-        <button className="ready-btn ready" onClick={onUnready}>取消准备</button>
-      )}
+      <aside className={`side-drawer ${drawerOpen ? 'open' : ''}`} aria-hidden={!drawerOpen}>
+        <div className="drawer-tabs" role="tablist">
+          {[
+            ['chat', '聊天'],
+            ['leaderboard', '积分榜'],
+            ['info', '信息'],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={drawerTab === key}
+              className={`drawer-tab ${drawerTab === key ? 'active' : ''}`}
+              onClick={() => setDrawerTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+          <button className="drawer-close" onClick={() => setDrawerOpen(false)} aria-label="关闭">×</button>
+        </div>
 
-      {phase !== 'WAITING' && phase !== 'SHOWDOWN' && (
-        <ActionPanel gameState={gameState} myId={myId} onAction={onAction} />
-      )}
+        <div className="drawer-body">
+          {drawerTab === 'chat' && (
+            <ChatBox messages={chatMessages} onSendMessage={onSendChat} myId={myId} />
+          )}
+          {drawerTab === 'leaderboard' && <LeaderboardPanel entries={gameState.leaderboard || []} />}
+          {drawerTab === 'info' && (
+            <div className="info-panel">
+              <div className="info-row"><span>房间号</span><strong className="mono">{roomId}</strong></div>
+              <div className="info-row"><span>阶段</span><strong>{PHASE_LABEL[phase] || phase}</strong></div>
+              <div className="info-row"><span>人数</span><strong>{players.length} / 9</strong></div>
+              <div className="info-row"><span>我的筹码</span><strong className="mono">{myIndex >= 0 ? Number(myPlayer?.chips || 0).toLocaleString('zh-CN') : '—'}</strong></div>
+              <div className="info-row"><span>我的状态</span><strong>{myIndex >= 0 ? (myPlayer?.status || '—') : '不在本局'}</strong></div>
+              <button className="btn btn-ghost btn-block info-leave" onClick={onLeaveRoom}>退出房间</button>
+            </div>
+          )}
+        </div>
+      </aside>
 
       {settlement && (
-        <div className="settlement-overlay">
-          <div className="settlement-panel">
-            <div className="settlement-body">
-              <SettlementContent settlement={settlement} />
-            </div>
-            <button
-              className="settlement-continue"
-              onClick={() => setSettlement(null)}
-            >
+        <div className="modal-overlay settlement-overlay">
+          <div className="settlement-card" role="dialog" aria-modal="true">
+            <SettlementContent settlement={settlement} />
+            <button className="btn btn-primary btn-block settlement-continue" onClick={() => setSettlement(null)}>
               继续
             </button>
           </div>
         </div>
       )}
-      {/* 筹码归零时显示补筹界面：倒计时激活时显示，刷新重连后若 status=out 也兜底显示 */}
+
       {!settlement && (outCountdown != null || (phase === 'WAITING' && myPlayer?.status === 'out')) && (
-        <ReplenishPanel
-          countdown={outCountdown}
-          onReplenish={doReplenish}
-          onLeaveRoom={onLeaveRoom}
-        />
+        <ReplenishPanel countdown={outCountdown} onReplenish={doReplenish} onLeaveRoom={onLeaveRoom} />
       )}
-
-      <ChatBox
-        messages={chatMessages}
-        onSendMessage={onSendChat}
-        myId={myId}
-      />
-
-      <LeaderboardPanel />
     </div>
   )
 }
 
-// 结算内容组件 - 复用给 settlement 弹框和 history 下拉
-function SettlementContent({ settlement }) {
+function SettlementContent({ settlement, compact = false }) {
   if (!settlement) return null
+  const winnerIds = (settlement.winner || '').split(',').filter(Boolean)
+
   return (
-    <>
-      <div className="settlement-title">本局结算</div>
-      <div className="settlement-winner">🏆 {settlement.winnerName} 获胜！</div>
+    <div className={`settlement-content ${compact ? 'compact' : ''}`}>
+      {!compact && <div className="settlement-eyebrow">本局结算</div>}
+      <h2 className="settlement-winner">🏆 {settlement.winnerName} 获胜</h2>
+      <div className="settlement-pot mono">赢得底池 {Number(settlement.winnerChips || 0).toLocaleString('zh-CN')}</div>
 
       {settlement.communityCards.length > 0 && (
-        <div className="settlement-community">
-          <div className="settlement-section-label">公共牌</div>
-          <div className="settlement-cards">
+        <div className="settlement-section">
+          <div className="s-section-label">公共牌</div>
+          <div className="s-cards">
             {settlement.communityCards.map((card, i) => {
               const isWinningCard = settlement.winningCommunityCards.some(
                 wc => wc.rank === card.rank && wc.suit === card.suit
               )
-              return <Card key={i} card={card} dimmed={!isWinningCard} />
+              return <Card key={i} card={card} small={compact} dimmed={!isWinningCard} />
             })}
           </div>
         </div>
       )}
 
       {settlement.showdownPlayers.length > 0 && (
-        <div className="settlement-hands">
-          <div className="settlement-section-label">亮牌</div>
-          {settlement.showdownPlayers.map(p => {
-            const isWinner = settlement.winner?.split(',').includes(p.id)
-            const isWinningCard = (card) => {
-              if (!isWinner || !p.winningCards) return false
-              return p.winningCards.some(wc => wc.rank === card.rank && wc.suit === card.suit)
-            }
-            return (
-              <div key={p.id} className="settlement-player-cards">
-                <span className={`s-hand-name ${isWinner ? 'winner-hand' : ''}`}>{p.name}</span>
-                <div className="settlement-cards">
-                  {p.holeCards.map((card, i) => (
-                    <Card key={i} card={card} dimmed={!isWinner || !isWinningCard(card)} />
-                  ))}
+        <div className="settlement-section">
+          <div className="s-section-label">亮牌</div>
+          <div className="s-hands">
+            {settlement.showdownPlayers.map(p => {
+              const isWinner = winnerIds.includes(p.id)
+              const isWinningCard = (card) => isWinner && p.winningCards?.some(
+                wc => wc.rank === card.rank && wc.suit === card.suit
+              )
+              return (
+                <div key={p.id} className={`s-hand ${isWinner ? 'winner' : ''}`}>
+                  <div className="s-hand-info">
+                    <span className="s-hand-name">{p.name}</span>
+                    {p.handName && <span className="s-hand-type">{p.handName}</span>}
+                  </div>
+                  <div className="s-cards">
+                    {p.holeCards.map((card, i) => (
+                      <Card key={i} card={card} small={compact} dimmed={!isWinningCard(card)} />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
         </div>
       )}
 
-      <div className="settlement-list">
+      <div className="s-results">
         {settlement.playerResults.map(p => (
-          <div key={p.id} className={`settlement-row ${settlement.winner?.split(',').includes(p.id) ? 'winner-row' : ''}`}>
+          <div key={p.id} className={`s-row ${winnerIds.includes(p.id) ? 'winner-row' : ''}`}>
             <span className="s-name">{p.name}</span>
-            <span className={`s-change ${p.chipChange >= 0 ? 'positive' : 'negative'}`}>
+            <span className={`s-change mono ${p.chipChange >= 0 ? 'positive' : 'negative'}`}>
               {p.chipChange >= 0 ? '+' : ''}{p.chipChange}
             </span>
-            <span className="s-chips">💰 {p.chips}</span>
+            <span className="s-chips mono">{Number(p.chips).toLocaleString('zh-CN')}</span>
           </div>
         ))}
       </div>
-    </>
+    </div>
   )
 }

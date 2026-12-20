@@ -45,6 +45,7 @@ export default class GameRoom {
       if (this.onOutTimeout) this.onOutTimeout(playerId)
     }, SECONDS * 1000)
     this.outTimers.set(playerId, timer)
+    timer.unref?.()
     if (this.onOutStart) this.onOutStart(playerId, SECONDS)
   }
 
@@ -280,14 +281,14 @@ export default class GameRoom {
     const active = this.players.filter(p => p.status === 'active' || p.status === 'allin')
     const canAct = this.players.filter(p => p.status === 'active')
 
-    // 如果没有可行动的玩家（所有人都 ALL IN 或弃牌），进入下一阶段
-    if (canAct.length === 0) {
-      return this._nextPhase()
-    }
-
-    // 如果只剩一人活跃，直接结束这轮
+    // 无人可行动时先结算：全员弃牌/断线必须立刻结束，不能继续发牌
     if (active.length <= 1) {
       return this._endRound()
+    }
+
+    // 其余人全部 all-in 时没有可行动玩家，继续发完公共牌
+    if (canAct.length === 0) {
+      return this._nextPhase()
     }
 
     // 判断本轮是否下注结束（所有 active 玩家 bet 相同且都行动过）
@@ -335,6 +336,7 @@ export default class GameRoom {
         this._advance()
       }
     }, TURN_TIMEOUT)
+    this.turnTimer.unref?.()
   }
 
   _nextPhase() {
@@ -397,6 +399,19 @@ export default class GameRoom {
     )
     const potLayers = this._buildPotLayers(contributionById, activePlayers)
 
+    // 全员弃牌或断线：判给本轮投入最多的非 out 玩家，不改写其状态；无人可选时清池退出
+    if (activePlayers.length === 0) {
+      const fallback = this.players
+        .filter(p => p.status !== 'out')
+        .sort((a, b) => (contributionById.get(b.id) || 0) - (contributionById.get(a.id) || 0))[0]
+      if (!fallback) {
+        this.pot = 0
+        this.pots = []
+        return
+      }
+      activePlayers.push(fallback)
+    }
+
     let winners = []
     let showdownPlayers = []
     let winningCommunityCards = []
@@ -438,7 +453,7 @@ export default class GameRoom {
 
       // 胜者最佳牌型中属于公共牌的部分
       const winnerEval = evaluated.find(e => winnerIds.has(e.player.id))
-      winningCommunityCards = winnerEval.hand.bestCombo.filter(card =>
+      winningCommunityCards = (winnerEval?.hand?.bestCombo || []).filter(card =>
         allCards.some(cc => cc.rank === card.rank && cc.suit === card.suit)
       )
     }
@@ -503,7 +518,7 @@ export default class GameRoom {
     })
 
     // 准备下局
-    setTimeout(() => {
+    const resetTimer = setTimeout(() => {
       // ✅ 防护：玩家可能在延迟期间离开，或已被外部重置
       if (this.players.length === 0) return
       if (this.phase === 'WAITING') return
@@ -532,6 +547,7 @@ export default class GameRoom {
       }
       this._notifyChange({})
     }, 1000)
+    resetTimer.unref?.()
   }
 
   // 游戏中途人数不足时，重置为等待界面（只保留仍在线的玩家）
@@ -597,6 +613,7 @@ export default class GameRoom {
       minRaiseIncrement: this.minRaiseIncrement,
       currentPlayerIndex: this.currentPlayerIndex,
       dealer: this.dealer,
+      leaderboard: this.getLeaderboard(),
       players: this.players.map(p => ({
         id: p.id,
         name: p.name,
